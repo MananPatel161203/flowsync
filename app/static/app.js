@@ -2,10 +2,16 @@ const $=id=>document.getElementById(id);
 const names={orders:'Order management',payments:'Payment gateway',inventory:'Inventory system'};
 const fmt=t=>new Date(t*1000).toLocaleTimeString();
 const safe=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-async function api(path,options){const r=await fetch(path,options);if(!r.ok)throw Error(`Request failed (${r.status})`);return r.json()}
+let apiKey='';
+function request(path,options={}){const headers=new Headers(options.headers);if(apiKey)headers.set('X-API-Key',apiKey);return fetch(path,{...options,headers,cache:'no-store'});}
+async function api(path,options){const r=await request(path,options);if(!r.ok)throw Error(r.status===401?'API key required or incorrect. Enter your key above.':`Request failed (${r.status})`);return r.json()}
+function filters(){const q=new URLSearchParams();if($('status').value)q.set('status',$('status').value);if($('source').value)q.set('source',$('source').value);if($('search').value.trim())q.set('search',$('search').value.trim());return q;}
+$('applykey').onclick=()=>{apiKey=$('key').value;$('key').value='';$('notice').textContent='API key updated for this page.';refresh()};
+$('key').onkeydown=e=>{if(e.key==='Enter')$('applykey').click()};
+$('export').onclick=async()=>{const b=$('export');b.disabled=true;try{const r=await request('/api/events/export.csv?'+filters());if(!r.ok)throw Error(`Export failed (${r.status})`);const url=URL.createObjectURL(await r.blob());const a=document.createElement('a');a.href=url;a.download='flowsync-events.csv';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);$('notice').textContent=`Exported ${r.headers.get('X-Export-Count')} events.${r.headers.get('X-Export-Truncated')==='true'?' Limited to 5,000; narrow your filters.':''}`;}catch(e){$('notice').textContent=e.message}finally{b.disabled=false}};
 let refreshing=false;
 async function refresh(){if(refreshing)return;refreshing=true;try{
- const q=new URLSearchParams();if($('status').value)q.set('status',$('status').value);if($('source').value)q.set('source',$('source').value);
+ const q=filters();
  const [s,events]=await Promise.all([api('/api/stats'),api('/api/events?'+q)]);
  $('connection').textContent='● API connected';$('connection').style.color='#66e0c1';
  $('metrics').innerHTML=[['Total events',s.total,''],['Delivered',s.success,'success'],['Success rate',s.success_rate+'%','success'],['Failed',s.failed,'failed'],['Avg. delivery latency',s.average_latency_ms+' ms','']].map(([n,v,c])=>`<div class="metric"><small>${n}</small><strong class="${c}">${v}</strong></div>`).join('');
@@ -15,4 +21,4 @@ async function refresh(){if(refreshing)return;refreshing=true;try{
  }catch(e){$('connection').textContent='● API disconnected';$('connection').style.color='#ff9292';$('notice').textContent=e.message}finally{refreshing=false}}
 $('demo').onclick=async()=>{const b=$('demo');b.disabled=true;try{await api('/api/demo',{method:'POST'});$('notice').textContent='12 events submitted. Watch retries and failures appear.';await refresh()}catch(e){$('notice').textContent=e.message}finally{b.disabled=false}};
 $('rows').onclick=async e=>{const b=e.target.closest('button');if(!b)return;b.disabled=true;try{if(b.dataset.replay){await api('/api/events/'+b.dataset.replay+'/replay',{method:'POST'});$('notice').textContent='Replay queued with simulated service restored.';await refresh()}else if(b.dataset.view){const d=await api('/api/events/'+b.dataset.view);$('detailbody').innerHTML=`<p>${safe(d.external_id)} · ${safe(d.status)}</p><h3>Input payload</h3><pre>${safe(JSON.stringify(d.payload,null,2))}</pre><h3>Normalized delivery</h3><pre>${safe(JSON.stringify(d.delivery,null,2))}</pre><h3>Event history</h3>${d.history.map(h=>`<p>${fmt(h.timestamp)} · <b class="${safe(h.status)}">${safe(h.status)}</b> — ${safe(h.detail)}</p>`).join('')}`;$('detail').showModal()}}catch(err){$('notice').textContent=err.message}finally{b.disabled=false}};
-$('close').onclick=()=>$('detail').close();$('status').onchange=refresh;$('source').onchange=refresh;refresh();setInterval(refresh,1000);
+$('close').onclick=()=>$('detail').close();$('status').onchange=refresh;$('source').onchange=refresh;$('search').oninput=refresh;refresh();setInterval(refresh,1000);

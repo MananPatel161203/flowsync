@@ -1,8 +1,12 @@
 # FlowSync
 
+[![Tests](https://github.com/MananPatel161203/flowsync/actions/workflows/tests.yml/badge.svg)](https://github.com/MananPatel161203/flowsync/actions/workflows/tests.yml)
+
 A small event-driven integration monitor built with Python, FastAPI, SQLite and JavaScript. It simulates order, payment and inventory events, processes them in the background and tracks delivery outcomes in a dashboard.
 
 ## Dashboard
+
+Day 1 dashboard (the current version adds search, export and API-key controls):
 
 ![FlowSync dashboard running locally with simulated transactions](docs/screenshots/dashboard.webp)
 
@@ -15,6 +19,10 @@ A small event-driven integration monitor built with Python, FastAPI, SQLite and 
 - Failed-event replay and event history
 - Payload normalization (USD, EUR, INR and GBP) and local delivery storage
 - Live dashboard with status and source filters
+- Optional API-key protection for all transaction and dashboard API routes
+- Atomic bulk submission of up to 100 events with duplicate detection
+- Literal reference/ID search and offset pagination
+- Filtered CSV export (up to 5,000 rows per request) with spreadsheet formula escaping
 - Automated tests and a GitHub Actions workflow
 
 ## Run locally
@@ -70,11 +78,44 @@ In `/docs`, open `POST /api/events`, select **Try it out**, and use:
 
 Submit the same request again to check duplicate prevention. Inspect the event in the dashboard to view its normalized payload and retry history.
 
+## Day 2 API additions
+
+| Method | Endpoint | Description |
+|---|---|---|
+| POST | `/api/events/bulk` | Submit 1–100 validated events in one transaction |
+| GET | `/api/events?search=ORDER&limit=20&offset=0` | Search reference or event ID and paginate |
+| GET | `/api/events/export.csv?status=success` | Export filtered transaction metadata |
+
+The CSV excludes input payloads. `X-Export-Count` and `X-Export-Truncated` report the number of rows and whether more are available. Use `offset` or narrower filters for additional results. Search treats `%` and `_` literally. Offset pagination is not a stable snapshot while new events arrive.
+
+Bulk requests use an `events` array containing the same objects accepted by the single-event endpoint. Invalid input rejects the entire batch. A valid batch returns HTTP 202 with received, accepted and duplicate counts; acceptance is not confirmation of delivery.
+
+## Optional API key
+
+Local demo mode is unchanged when no key is configured. To enable protection, stop the server and run in PowerShell:
+
+```powershell
+$env:FLOWSYNC_API_KEY = [guid]::NewGuid().ToString('N')
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --reload
+```
+
+In the same terminal before launching, you can view the generated key with `$env:FLOWSYNC_API_KEY`. Enter it in the dashboard's API key field and click **Apply key**, or use **Authorize** in Swagger. The dashboard keeps the key in page memory, not browser storage. Missing and incorrect keys return HTTP 401. `/`, `/health`, static files and API documentation remain public. Never commit or share the key. To disable protection locally, stop the server, run `Remove-Item Env:FLOWSYNC_API_KEY -ErrorAction SilentlyContinue`, and restart.
+
 ## Tests
 
 ```powershell
 .\.venv\Scripts\python.exe -m pytest -q
 ```
+
+## Benchmark
+
+```powershell
+.\.venv\Scripts\python.exe scripts/benchmark.py --events 500
+```
+
+The benchmark uses a temporary database and direct Store calls, not HTTP. One development-environment run delivered 500/500 normal events in 2.498 seconds of processing (200.1 events/s), excluding enqueue time (2.419 seconds). Results are environment-dependent; rerun locally. The script does not modify your dashboard database.
+
+See [Day 2 guide](docs/DAY2.md) for upgrade and manual checks.
 
 ## Optional Docker setup
 
@@ -82,4 +123,4 @@ With Docker Desktop running, execute `docker compose up --build`. Open the same 
 
 ## Limitations
 
-This is a local portfolio MVP, not a production integration service. The three sources and downstream failures are simulated. Deliveries are stored locally, not sent to real external systems. The SQLite queue is not RabbitMQ, and the dashboard uses polling, not WebSockets. There is no authentication or access control. Do not expose this demo publicly or submit sensitive data. A production version would need authentication, authorization, a separate durable broker, external connectors, secrets management, monitoring and load testing.
+This is a local portfolio MVP, not a production integration service. The three sources and downstream failures are simulated. Deliveries are stored locally, not sent to real external systems. The SQLite queue is not RabbitMQ, and the dashboard uses polling, not WebSockets. API-key protection is optional and uses one shared key; there are no user accounts, roles, rate limits or TLS termination. Do not expose this demo publicly or submit sensitive data. A production version would need stronger authentication and authorization, TLS, a separate durable broker, external connectors, secrets management, monitoring and load testing. Browser and Docker execution of the Day 2 release have not been verified.

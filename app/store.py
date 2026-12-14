@@ -49,17 +49,26 @@ class Store:
     def log(db, event_id, status, detail, now):
         db.execute('INSERT INTO history(event_id,status,detail,timestamp) VALUES (?,?,?,?)', (event_id,status,detail,now))
 
-    def submit(self, source, external_id, payload, mode='normal'):
+    def _submit(self, db, source, external_id, payload, mode='normal'):
         now = time.time()
+        old = db.execute('SELECT * FROM events WHERE source=? AND external_id=?', (source, external_id)).fetchone()
+        if old:
+            return dict(old), False
+        eid = str(uuid.uuid4())
+        db.execute("INSERT INTO events(id,external_id,source,payload,mode,status,created_at,updated_at,next_at) VALUES (?,?,?,?,?,'queued',?,?,?)", (eid,external_id,source,json.dumps(payload),mode,now,now,now))
+        self.log(db,eid,'queued','Accepted by integration API',now)
+        return dict(db.execute('SELECT * FROM events WHERE id=?',(eid,)).fetchone()), True
+
+    def submit(self, source, external_id, payload, mode='normal'):
         with self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
-            old = db.execute('SELECT * FROM events WHERE source=? AND external_id=?', (source,external_id)).fetchone()
-            if old:
-                return dict(old), False
-            eid = str(uuid.uuid4())
-            db.execute('INSERT INTO events(id,external_id,source,payload,mode,status,created_at,updated_at,next_at) VALUES (?,?,?,?,?,\'queued\',?,?,?)', (eid,external_id,source,json.dumps(payload),mode,now,now,now))
-            self.log(db,eid,'queued','Accepted by integration API',now)
-            return dict(db.execute('SELECT * FROM events WHERE id=?',(eid,)).fetchone()), True
+            return self._submit(db, source, external_id, payload, mode)
+
+    def submit_bulk(self, events):
+        # One transaction: all new events are committed or rolled back together.
+        with self.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            return [self._submit(db, **event) for event in events]
 
     def process_one(self, now=None):
         now = time.time() if now is None else now
@@ -95,13 +104,18 @@ class Store:
             self.log(db,eid,'queued','Operator replay: simulated downstream restored',now)
             return 'ok'
 
-    def list_events(self, status=None, source=None, limit=100):
+    def list_events(self, status=None, source=None, limit=100, search=None, offset=0):
         clauses=[]; params=[]
         if status: clauses.append('status=?'); params.append(status)
         if source: clauses.append('source=?'); params.append(source)
+        if search:
+            # Escape LIKE wildcards so search is literal, not a pattern.
+            literal = search.replace('!', '!!').replace('%', '!%').replace('_', '!_')
+            clauses.append("(external_id LIKE ? ESCAPE '!' OR id LIKE ? ESCAPE '!')")
+            params.extend([f'%{literal}%'] * 2)
         where=' WHERE '+' AND '.join(clauses) if clauses else ''
         with self.connect() as db:
-            rows=db.execute('SELECT * FROM events'+where+' ORDER BY created_at DESC LIMIT ?',(*params,limit)).fetchall()
+            rows=db.execute('SELECT * FROM events'+where+' ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?',(*params,limit,offset)).fetchall()
             return [dict(r) for r in rows]
 
     def detail(self,eid):

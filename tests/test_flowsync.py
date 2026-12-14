@@ -52,7 +52,7 @@ def test_persistence(store):
     assert restarted.detail(e['id'])['status']=='success'
 
 def test_api(tmp_path):
-    app=create_app(tmp_path/'api.db',run_worker=False)
+    app=create_app(tmp_path/'api.db',run_worker=False,api_key='')
     with TestClient(app) as c:
         assert c.get('/').status_code==200
         assert c.get('/static/app.js').status_code==200
@@ -72,7 +72,7 @@ def test_api(tmp_path):
         assert c.get('/api/stats').json()['total']==13
 
 def test_live_worker(tmp_path):
-    with TestClient(create_app(tmp_path/'live.db')) as c:
+    with TestClient(create_app(tmp_path/'live.db',api_key='')) as c:
         c.post('/api/demo')
         deadline=time.monotonic()+10
         while time.monotonic()<deadline:
@@ -91,7 +91,7 @@ def test_live_worker(tmp_path):
 
 
 def test_gbp_currency(tmp_path):
-    app = create_app(tmp_path / 'gbp.db', run_worker=False)
+    app = create_app(tmp_path / 'gbp.db', run_worker=False,api_key='')
     with TestClient(app) as client:
         response = client.post('/api/events', json={
             'source': 'payments',
