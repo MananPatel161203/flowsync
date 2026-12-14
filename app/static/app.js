@@ -1,0 +1,18 @@
+const $=id=>document.getElementById(id);
+const names={orders:'Order management',payments:'Payment gateway',inventory:'Inventory system'};
+const fmt=t=>new Date(t*1000).toLocaleTimeString();
+const safe=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+async function api(path,options){const r=await fetch(path,options);if(!r.ok)throw Error(`Request failed (${r.status})`);return r.json()}
+let refreshing=false;
+async function refresh(){if(refreshing)return;refreshing=true;try{
+ const q=new URLSearchParams();if($('status').value)q.set('status',$('status').value);if($('source').value)q.set('source',$('source').value);
+ const [s,events]=await Promise.all([api('/api/stats'),api('/api/events?'+q)]);
+ $('connection').textContent='● API connected';$('connection').style.color='#66e0c1';
+ $('metrics').innerHTML=[['Total events',s.total,''],['Delivered',s.success,'success'],['Success rate',s.success_rate+'%','success'],['Failed',s.failed,'failed'],['Avg. delivery latency',s.average_latency_ms+' ms','']].map(([n,v,c])=>`<div class="metric"><small>${n}</small><strong class="${c}">${v}</strong></div>`).join('');
+ $('bars').innerHTML=['success','retrying','failed','queued'].map(k=>`<div class="barrow"><span class="${k}">${k}</span><div class="track"><div class="fill ${k}" style="width:${s.total?100*s[k]/s.total:0}%"></div></div><b>${s[k]}</b></div>`).join('');
+ $('sources').innerHTML=Object.entries(names).map(([k,n])=>{const x=s.sources.find(v=>v.source===k)||{total:0,success:0,failed:0};return `<div class="source"><span>${n}<br><small>${x.total} events · ${x.success} delivered</small></span><span class="${x.failed?'failed':'success'}">${x.failed} failed</span></div>`}).join('');
+ $('rows').innerHTML=events.map(e=>`<tr><td>${safe(e.external_id)}</td><td>${safe(e.source)}</td><td><span class="pill ${safe(e.status)}">${safe(e.status)}</span></td><td>${e.attempts}</td><td>${fmt(e.created_at)}</td><td><button class="subtle" data-view="${safe(e.id)}">Inspect</button>${e.status==='failed'?`<button data-replay="${safe(e.id)}">Replay</button>`:''}</td></tr>`).join('')||'<tr><td colspan="6">No matching events. Run a demo batch to get started.</td></tr>';
+ }catch(e){$('connection').textContent='● API disconnected';$('connection').style.color='#ff9292';$('notice').textContent=e.message}finally{refreshing=false}}
+$('demo').onclick=async()=>{const b=$('demo');b.disabled=true;try{await api('/api/demo',{method:'POST'});$('notice').textContent='12 events submitted. Watch retries and failures appear.';await refresh()}catch(e){$('notice').textContent=e.message}finally{b.disabled=false}};
+$('rows').onclick=async e=>{const b=e.target.closest('button');if(!b)return;b.disabled=true;try{if(b.dataset.replay){await api('/api/events/'+b.dataset.replay+'/replay',{method:'POST'});$('notice').textContent='Replay queued with simulated service restored.';await refresh()}else if(b.dataset.view){const d=await api('/api/events/'+b.dataset.view);$('detailbody').innerHTML=`<p>${safe(d.external_id)} · ${safe(d.status)}</p><h3>Input payload</h3><pre>${safe(JSON.stringify(d.payload,null,2))}</pre><h3>Normalized delivery</h3><pre>${safe(JSON.stringify(d.delivery,null,2))}</pre><h3>Event history</h3>${d.history.map(h=>`<p>${fmt(h.timestamp)} · <b class="${safe(h.status)}">${safe(h.status)}</b> — ${safe(h.detail)}</p>`).join('')}`;$('detail').showModal()}}catch(err){$('notice').textContent=err.message}finally{b.disabled=false}};
+$('close').onclick=()=>$('detail').close();$('status').onchange=refresh;$('source').onchange=refresh;refresh();setInterval(refresh,1000);
