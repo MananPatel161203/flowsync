@@ -3,6 +3,10 @@ services:
     build: .
     ports:
       - "127.0.0.1:8000:8000"
+    environment:
+      PORT: "8000"
+      FLOWSYNC_API_KEY: "${FLOWSYNC_API_KEY:-}"
+      FLOWSYNC_REQUIRE_KEY: "${FLOWSYNC_REQUIRE_KEY:-false}"
     volumes:
       - flowsync-data:/app/data
 volumes:

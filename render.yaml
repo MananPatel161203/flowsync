@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: flowsync-demo
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: FLOWSYNC_REQUIRE_KEY
+        value: "true"
+      - key: FLOWSYNC_API_KEY
+        generateValue: true
+      - key: FLOWSYNC_DB
+        value: /app/data/flowsync.db

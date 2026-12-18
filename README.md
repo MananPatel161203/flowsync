@@ -6,7 +6,7 @@ A small event-driven integration monitor built with Python, FastAPI, SQLite and 
 
 ## Dashboard
 
-Day 1 dashboard (the current version adds search, export and API-key controls):
+Original local dashboard (Day 1). Version 3 adds a five-page workspace; see the Day 3 guide for capturing updated screenshots:
 
 ![FlowSync dashboard running locally with simulated transactions](docs/screenshots/dashboard.webp)
 
@@ -23,6 +23,8 @@ Day 1 dashboard (the current version adds search, export and API-key controls):
 - Atomic bulk submission of up to 100 events with duplicate detection
 - Literal reference/ID search and offset pagination
 - Filtered CSV export (up to 5,000 rows per request) with spreadsheet formula escaping
+- Five-page responsive workspace, persistent light/dark theme, validated transaction form
+- Interactive UTC analytics and runtime health metrics
 - Automated tests and a GitHub Actions workflow
 
 ## Run locally
@@ -57,7 +59,7 @@ flowchart TD
     G --> H[Browser dashboard]
 ```
 
-The queue, event history, and local delivery sink share a database. A database transaction protects each processing operation. The API rejects invalid input and returns the existing event ID for repeated source/external-ID pairs. The frontend polls once per second.
+The queue, event history, and local delivery sink share a database. A database transaction protects each processing operation. The API rejects invalid input and returns the existing event ID for repeated source/external-ID pairs. The frontend polls the active page once per second; navigation uses browser history.
 
 ## API example
 
@@ -115,7 +117,21 @@ In the same terminal before launching, you can view the generated key with `$env
 
 The benchmark uses a temporary database and direct Store calls, not HTTP. One development-environment run delivered 500/500 normal events in 2.498 seconds of processing (200.1 events/s), excluding enqueue time (2.419 seconds). Results are environment-dependent; rerun locally. The script does not modify your dashboard database.
 
-See [Day 2 guide](docs/DAY2.md) for upgrade and manual checks.
+See [Day 2 guide](docs/DAY2.md) and [Day 3 guide](docs/DAY3.md) for upgrade and manual checks.
+
+## Version 3
+
+| Page | Purpose |
+|---|---|
+| `/` | Overview, demo batch, recent events |
+| `/transactions` | Search, filter, paginate, export and replay |
+| `/analytics` | Actual event counts and average latency in UTC buckets |
+| `/submit` | Validated transaction form |
+| `/system` | Database, worker, uptime and API protection status |
+
+New protected APIs: `GET /api/analytics?window=24h` (also `7d` and `30d`) and `GET /api/system`. Analytics group by arrival bucket and current outcome; the latest bucket is partial. Latency is measured only for successful events. Runtime health is local, not external service uptime. API key is held in page memory across navigation and cleared on reload. Only the selected theme is stored in browser storage.
+
+See [deployment guide](docs/DEPLOYMENT.md) for optional Render deployment, mandatory key configuration and free-plan storage limitations. `FLOWSYNC_REQUIRE_KEY=true` makes the application refuse startup when no key is configured.
 
 ## Optional Docker setup
 
@@ -123,4 +139,4 @@ With Docker Desktop running, execute `docker compose up --build`. Open the same 
 
 ## Limitations
 
-This is a local portfolio MVP, not a production integration service. The three sources and downstream failures are simulated. Deliveries are stored locally, not sent to real external systems. The SQLite queue is not RabbitMQ, and the dashboard uses polling, not WebSockets. API-key protection is optional and uses one shared key; there are no user accounts, roles, rate limits or TLS termination. Do not expose this demo publicly or submit sensitive data. A production version would need stronger authentication and authorization, TLS, a separate durable broker, external connectors, secrets management, monitoring and load testing. Browser and Docker execution of the Day 2 release have not been verified.
+This is a local portfolio MVP, not a production integration service. The three sources and downstream failures are simulated. Deliveries are stored locally, not sent to real external systems. The SQLite queue is not RabbitMQ, and the dashboard uses polling, not WebSockets. API-key protection is optional and uses one shared key; there are no user accounts, roles, rate limits or TLS termination. Do not expose an unprotected demo publicly or submit sensitive data. A protected cloud demo is optional; share credentials only privately and rotate them. A production version would need stronger authentication and authorization, TLS, a separate durable broker, external connectors, secrets management, monitoring and load testing. Version 3: 26 backend tests passed and JavaScript syntax was checked. Browser automation was attempted but blocked by the development environment; Docker and cloud deployment remain unverified.

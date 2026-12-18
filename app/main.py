@@ -5,6 +5,7 @@ import secrets
 import logging
 import os
 import uuid
+import time
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import Literal
@@ -45,6 +46,10 @@ def csv_safe(value):
 def create_app(db_path=None, run_worker=True, api_key=None):
     # Empty key = local demo mode. Explicit empty string makes tests independent of env.
     configured_key = os.getenv('FLOWSYNC_API_KEY', '') if api_key is None else api_key
+    if os.getenv('FLOWSYNC_REQUIRE_KEY', '').lower() in ('1', 'true', 'yes') and not configured_key.strip():
+        raise RuntimeError('FLOWSYNC_API_KEY is required in protected deployment mode')
+    worker_state = {'enabled': run_worker, 'last_cycle': None, 'last_error': None}
+    started = time.monotonic()
     key_header = APIKeyHeader(name='X-API-Key', auto_error=False)
 
     def require_key(provided: str | None = Security(key_header)):
@@ -56,8 +61,10 @@ def create_app(db_path=None, run_worker=True, api_key=None):
         while True:
             try:
                 processed=await asyncio.to_thread(store.process_one)
+                worker_state.update(last_cycle=time.time(), last_error=None)
                 if not processed: await asyncio.sleep(.2)
             except Exception:
+                worker_state['last_error'] = 'Queue processing error'
                 logging.exception('Queue worker error')
                 await asyncio.sleep(1)
 
@@ -71,12 +78,16 @@ def create_app(db_path=None, run_worker=True, api_key=None):
                 task.cancel()
                 with suppress(asyncio.CancelledError): await task
 
-    app=FastAPI(title='FlowSync',version='2.0.0',lifespan=lifespan)
+    app=FastAPI(title='FlowSync',version='3.0.0',lifespan=lifespan)
     app.state.store=store
     app.mount('/static',StaticFiles(directory=STATIC),name='static')
 
     @app.get('/',include_in_schema=False)
-    def home(): return FileResponse(STATIC/'index.html')
+    @app.get('/transactions',include_in_schema=False)
+    @app.get('/analytics',include_in_schema=False)
+    @app.get('/system',include_in_schema=False)
+    @app.get('/submit',include_in_schema=False)
+    def home(): return FileResponse(STATIC/'index.html', headers={'Cache-Control':'no-store'})
 
     @app.get('/health')
     def health():
@@ -132,6 +143,17 @@ def create_app(db_path=None, run_worker=True, api_key=None):
 
     @router.get('/api/stats')
     def stats(): return store.stats()
+
+    @router.get('/api/analytics')
+    def analytics(window:Literal['24h','7d','30d']='24h'):
+        return store.analytics(window)
+
+    @router.get('/api/system')
+    def system():
+        store.stats()
+        last = worker_state['last_cycle']
+        state = 'disabled' if not run_worker else 'degraded' if worker_state['last_error'] or (last and time.time()-last>10) else 'running' if last else 'starting'
+        return {'database':'reachable','worker':state,'last_cycle':last,'uptime_seconds':int(time.monotonic()-started),'key_required':bool(configured_key),'version':app.version,'sources':'simulated'}
 
     @router.post('/api/demo',status_code=202)
     def demo():

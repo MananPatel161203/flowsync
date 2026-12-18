@@ -137,3 +137,21 @@ class Store:
             latency=db.execute("SELECT AVG(completed_at-created_at)*1000 FROM events WHERE status='success'").fetchone()[0]
             sources=[dict(r) for r in db.execute('SELECT source,COUNT(*) total,SUM(status=\'success\') success,SUM(status=\'failed\') failed FROM events GROUP BY source')]
             return {'total':total,**counts,'success_rate':round(100*counts['success']/total,1) if total else 0,'average_latency_ms':round(latency or 0,1),'sources':sources}
+
+    def analytics(self, window='24h', now=None):
+        # UTC buckets, grouped by arrival time; status is the current outcome.
+        now = time.time() if now is None else now
+        step, count = {'24h':(3600,24),'7d':(86400,7),'30d':(86400,30)}[window]
+        end = (int(now)//step+1)*step
+        start = end-count*step
+        buckets = [{'start':start+i*step,'total':0,'success':0,'failed':0,'pending':0,'average_latency_ms':None} for i in range(count)]
+        with self.connect() as db:
+            rows = db.execute("""SELECT CAST(created_at / ? AS INTEGER) AS bucket, COUNT(*) AS total,
+                SUM(status='success') AS success, SUM(status='failed') AS failed,
+                AVG(CASE WHEN status='success' THEN (completed_at-created_at)*1000 END) AS latency
+                FROM events WHERE created_at>=? AND created_at<=? GROUP BY bucket""", (step,start,now))
+            for r in rows:
+                i = int(r['bucket']) - start//step
+                if 0 <= i < count:
+                    buckets[i].update(total=r['total'],success=r['success'],failed=r['failed'],pending=r['total']-r['success']-r['failed'],average_latency_ms=round(r['latency'],1) if r['latency'] is not None else None)
+        return {'window':window,'bucket_seconds':step,'timezone':'UTC','buckets':buckets}
