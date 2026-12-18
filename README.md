@@ -2,34 +2,28 @@
 
 [![Tests](https://github.com/MananPatel161203/flowsync/actions/workflows/tests.yml/badge.svg)](https://github.com/MananPatel161203/flowsync/actions/workflows/tests.yml)
 
-A small event-driven integration monitor built with Python, FastAPI, SQLite and JavaScript. It simulates order, payment and inventory events, processes them in the background and tracks delivery outcomes in a dashboard.
+FlowSync is an event-driven integration monitoring application for simulated order, payment and inventory systems. It accepts transactions through a REST API, processes them in a persistent queue, and makes failures visible and recoverable through a web dashboard.
 
-## Dashboard
-
-Original local dashboard (Day 1). Version 3 adds a five-page workspace; see the Day 3 guide for capturing updated screenshots:
-
-![FlowSync dashboard running locally with simulated transactions](docs/screenshots/dashboard.webp)
+**Stack:** Python · FastAPI · SQLite · JavaScript · Pytest · Docker · GitHub Actions
 
 ## Features
 
-- REST API with input validation and interactive API docs
-- Persistent SQLite queue and background worker
-- Duplicate prevention using source and external event ID
-- Automatic retries with exponential backoff (three attempts total)
-- Failed-event replay and event history
-- Payload normalization (USD, EUR, INR and GBP) and local delivery storage
-- Live dashboard with status and source filters
-- Optional API-key protection for all transaction and dashboard API routes
-- Atomic bulk submission of up to 100 events with duplicate detection
-- Literal reference/ID search and offset pagination
-- Filtered CSV export (up to 5,000 rows per request) with spreadsheet formula escaping
-- Five-page responsive workspace, persistent light/dark theme, validated transaction form
-- Interactive UTC analytics and runtime health metrics
-- Automated tests and a GitHub Actions workflow
+- Validated single and bulk ingestion (up to 100 events per batch)
+- Persistent event queue, duplicate prevention and normalized local deliveries
+- Automatic retries, failure history and manual replay
+- Five-page dashboard with live metrics, transaction search, pagination and CSV export
+- Interactive analytics, dark/light mode, transaction submission and runtime health
+- Optional API-key protection; mandatory-key mode for protected deployment
 
-## Run locally
+## Dashboard
 
-Use Python 3.12 or 3.13. From the project folder on Windows PowerShell:
+The original local demonstration is shown below. The current interface has five pages, navigation, analytics and a transaction form.
+
+![Original FlowSync dashboard](docs/screenshots/dashboard.webp)
+
+## Quick start
+
+Python 3.12 or 3.13 is recommended. In Windows PowerShell:
 
 ```powershell
 python -m venv .venv
@@ -37,33 +31,47 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --reload
 ```
 
-On macOS/Linux, replace `.\.venv\Scripts\python.exe` with `.venv/bin/python`.
+On macOS or Linux, use `.venv/bin/python` instead of `.\.venv\Scripts\python.exe`.
 
-Open http://127.0.0.1:8000 and click **Run demo batch**. The 12 simulated events include nine normal deliveries, two temporary failures that recover, and one permanent failure. After about four seconds, expect 11 successful deliveries and one failed event. Replay the failed event to simulate a restored downstream service. The expected final result is 12 successful deliveries.
+Open [the dashboard](http://127.0.0.1:8000) or [API docs](http://127.0.0.1:8000/docs).
 
-API docs: http://127.0.0.1:8000/docs
+Click **Run demo batch**. A fresh batch queues 12 events: nine ordinary deliveries, two temporary failures that retry successfully, and one simulated permanent failure. After processing, inspect and replay the failed event to recover it. Counts accumulate across runs.
 
 ## Architecture
 
 ```mermaid
-flowchart TD
+flowchart LR
     A[Simulated source systems] --> B[FastAPI validation]
     B --> C[(SQLite event queue)]
     C --> D[Background worker]
-    D -->|Success| E[(Normalized local deliveries)]
-    D -->|Temporary failure| C
-    D -->|Retry limit reached| F[Failed event state]
-    F -->|Manual replay| C
+    D -->|Success| E[(Normalized deliveries)]
+    D -->|Retry scheduled| C
+    D -->|Attempt limit| F[Failed event]
+    F -->|Operator replay| C
     C --> G[Dashboard API]
     E --> G
-    G --> H[Browser dashboard]
+    G --> H[Web dashboard]
 ```
 
-The queue, event history, and local delivery sink share a database. A database transaction protects each processing operation. The API rejects invalid input and returns the existing event ID for repeated source/external-ID pairs. The frontend polls the active page once per second; navigation uses browser history.
+Events, deliveries and history share the same database. Transactional updates protect the queue and a unique source/reference constraint supports idempotency. The UI polls the active page once per second. See [architecture and design decisions](docs/ARCHITECTURE.md).
 
-## API example
+## API
 
-In `/docs`, open `POST /api/events`, select **Try it out**, and use:
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/health` | Basic database connectivity |
+| POST | `/api/events` | Submit one event |
+| POST | `/api/events/bulk` | Submit a batch |
+| GET | `/api/events` | Filter, search, paginate |
+| GET | `/api/events/{eid}` | Inspect an event |
+| POST | `/api/events/{eid}/replay` | Recover a failed event |
+| GET | `/api/events/export.csv` | Export matching metadata |
+| GET | `/api/stats` | Current outcomes and latency |
+| GET | `/api/analytics?window=7d` | UTC arrival-cohort analytics |
+| GET | `/api/system` | Runtime health |
+| POST | `/api/demo` | Generate simulated events |
+
+Use the New transaction page or submit this JSON to `POST /api/events`:
 
 ```json
 {
@@ -78,65 +86,35 @@ In `/docs`, open `POST /api/events`, select **Try it out**, and use:
 }
 ```
 
-Submit the same request again to check duplicate prevention. Inspect the event in the dashboard to view its normalized payload and retry history.
+A new event returns HTTP 202; a repeated source/reference returns HTTP 200 with the existing ID. See [API behavior](docs/ARCHITECTURE.md#api-behavior).
 
-## Day 2 API additions
-
-| Method | Endpoint | Description |
-|---|---|---|
-| POST | `/api/events/bulk` | Submit 1–100 validated events in one transaction |
-| GET | `/api/events?search=ORDER&limit=20&offset=0` | Search reference or event ID and paginate |
-| GET | `/api/events/export.csv?status=success` | Export filtered transaction metadata |
-
-The CSV excludes input payloads. `X-Export-Count` and `X-Export-Truncated` report the number of rows and whether more are available. Use `offset` or narrower filters for additional results. Search treats `%` and `_` literally. Offset pagination is not a stable snapshot while new events arrive.
-
-Bulk requests use an `events` array containing the same objects accepted by the single-event endpoint. Invalid input rejects the entire batch. A valid batch returns HTTP 202 with received, accepted and duplicate counts; acceptance is not confirmation of delivery.
-
-## Optional API key
-
-Local demo mode is unchanged when no key is configured. To enable protection, stop the server and run in PowerShell:
-
-```powershell
-$env:FLOWSYNC_API_KEY = [guid]::NewGuid().ToString('N')
-.\.venv\Scripts\python.exe -m uvicorn app.main:app --reload
-```
-
-In the same terminal before launching, you can view the generated key with `$env:FLOWSYNC_API_KEY`. Enter it in the dashboard's API key field and click **Apply key**, or use **Authorize** in Swagger. The dashboard keeps the key in page memory, not browser storage. Missing and incorrect keys return HTTP 401. `/`, `/health`, static files and API documentation remain public. Never commit or share the key. To disable protection locally, stop the server, run `Remove-Item Env:FLOWSYNC_API_KEY -ErrorAction SilentlyContinue`, and restart.
-
-## Tests
+## Tests and benchmark
 
 ```powershell
 .\.venv\Scripts\python.exe -m pytest -q
-```
-
-## Benchmark
-
-```powershell
+.\.venv\Scripts\python.exe scripts/api_smoke.py
 .\.venv\Scripts\python.exe scripts/benchmark.py --events 500
+.\.venv\Scripts\python.exe scripts/benchmark.py --events 1000
 ```
 
-The benchmark uses a temporary database and direct Store calls, not HTTP. One development-environment run delivered 500/500 normal events in 2.498 seconds of processing (200.1 events/s), excluding enqueue time (2.419 seconds). Results are environment-dependent; rerun locally. The script does not modify your dashboard database.
+The Day 3 release passed 26 backend tests. A separate API smoke check is provided for final validation. Benchmarks use temporary SQLite databases rather than HTTP load; see [measured results and methodology](docs/BENCHMARK.md). Results vary by machine. The smoke check and benchmark do not alter the dashboard database.
 
-See [Day 2 guide](docs/DAY2.md) and [Day 3 guide](docs/DAY3.md) for upgrade and manual checks.
+## Deployment
 
-## Version 3
+For a local Docker run, start Docker Desktop and run `docker compose up --build`.
 
-| Page | Purpose |
-|---|---|
-| `/` | Overview, demo batch, recent events |
-| `/transactions` | Search, filter, paginate, export and replay |
-| `/analytics` | Actual event counts and average latency in UTC buckets |
-| `/submit` | Validated transaction form |
-| `/system` | Database, worker, uptime and API protection status |
+Optional cloud instructions are in [DEPLOYMENT.md](docs/DEPLOYMENT.md). Set a strong `FLOWSYNC_API_KEY` and `FLOWSYNC_REQUIRE_KEY=true` for any protected remote demo. Keep credentials private. Without a configured key, local demo mode leaves API access open. Docker and cloud execution have not been verified in this release.
 
-New protected APIs: `GET /api/analytics?window=24h` (also `7d` and `30d`) and `GET /api/system`. Analytics group by arrival bucket and current outcome; the latest bucket is partial. Latency is measured only for successful events. Runtime health is local, not external service uptime. API key is held in page memory across navigation and cleared on reload. Only the selected theme is stored in browser storage.
+## Scope
 
-See [deployment guide](docs/DEPLOYMENT.md) for optional Render deployment, mandatory key configuration and free-plan storage limitations. `FLOWSYNC_REQUIRE_KEY=true` makes the application refuse startup when no key is configured.
+This is a portfolio MVP using simulated systems and a local delivery sink. SQLite runs on a single instance; polling is not streaming, and shared-key authentication is not individual user management. It does not implement real payment processing, external connectors or production-grade security. Free cloud hosting may lose its local database. Use simulated data only.
 
-## Optional Docker setup
+## Documentation
 
-With Docker Desktop running, execute `docker compose up --build`. Open the same local URL. Stop with `docker compose down`. The database persists in a named volume. Docker configuration is provided but was not executed in the development environment.
-
-## Limitations
-
-This is a local portfolio MVP, not a production integration service. The three sources and downstream failures are simulated. Deliveries are stored locally, not sent to real external systems. The SQLite queue is not RabbitMQ, and the dashboard uses polling, not WebSockets. API-key protection is optional and uses one shared key; there are no user accounts, roles, rate limits or TLS termination. Do not expose an unprotected demo publicly or submit sensitive data. A protected cloud demo is optional; share credentials only privately and rotate them. A production version would need stronger authentication and authorization, TLS, a separate durable broker, external connectors, secrets management, monitoring and load testing. Version 3: 26 backend tests passed and JavaScript syntax was checked. Browser automation was attempted but blocked by the development environment; Docker and cloud deployment remain unverified.
+- [Architecture and design decisions](docs/ARCHITECTURE.md)
+- [Performance results](docs/BENCHMARK.md)
+- [Deployment guide](docs/DEPLOYMENT.md)
+- [Day 2 implementation notes](docs/DAY2.md)
+- [Day 3 implementation notes](docs/DAY3.md)
+- [Final release verification](docs/VERIFICATION.md)
+- [Day 4 final release steps](docs/DAY4.md)
